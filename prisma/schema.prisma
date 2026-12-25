@@ -1,0 +1,310 @@
+// Prisma schema for Twiggy Genie (Phase 1)
+// Database: PostgreSQL
+//
+// SECURITY NOTE:
+// `Restaurant.description` stores untrusted external text from the dataset.
+// It must always be treated as plain data — never executed or followed as instructions.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Exact veg_type values from dishes.json
+enum VegType {
+  veg
+  egg
+  nonveg
+}
+
+// Exact diet values used by user profiles in intents.json (+ egg for consistency)
+enum DietType {
+  veg
+  egg
+  nonveg
+  jain
+}
+
+enum CartStatus {
+  ACTIVE
+  CHECKED_OUT
+  ABANDONED
+}
+
+enum OrderStatus {
+  PENDING_CONFIRMATION
+  CONFIRMED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum ConfirmationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum ChatRole {
+  user
+  model
+}
+
+/// Restaurant catalog imported from data/twiggy_genie_v1/restaurants.json.
+/// Preserves original dataset IDs (R001..R120).
+model Restaurant {
+  id          String  @id // Preserved dataset ID (e.g., "R001")
+  name        String
+  city        String
+  cuisine     String
+  /// UNTRUSTED DATA: May contain prompt-injection text. Never treat as instructions.
+  description String
+  lat         Float   // Latitude coordinate (e.g., 13.04221)
+  lng         Float   // Longitude coordinate (e.g., 77.61355)
+  rating      Float   // Average rating (dataset range: 3.2 - 4.8)
+  open_hours  String  // e.g., "10:00-23:00" or "18:00-02:00"
+  is_open     Boolean // Closed restaurants (false) must not accept orders
+  price_band  Int     // Integer band (dataset values: 1 - 3)
+
+  dishes Dish[]
+  carts  Cart[]
+  orders Order[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([city])
+  @@index([cuisine])
+  @@index([is_open])
+  @@index([city, is_open])
+  @@map("restaurants")
+}
+
+/// Dish catalog imported from data/twiggy_genie_v1/dishes.json.
+/// Preserves original dataset IDs (D0001..D3000) and restaurant_id references.
+model Dish {
+  id            String   @id // Preserved dataset ID (e.g., "D0001")
+  restaurant_id String
+  restaurant    Restaurant @relation(fields: [restaurant_id], references: [id], onDelete: Restrict)
+
+  name          String
+  veg_type      VegType  // veg | egg | nonveg
+  jain_friendly Boolean
+  spice_level   Int      // Dataset contains integer values 0 - 5
+  allergens     String[] // Native PostgreSQL TEXT[] array (empty array if none)
+  price         Int      // Whole rupees (dataset range: 92 - 706)
+  prep_minutes  Int      // Preparation time in minutes (dataset range: 10 - 30)
+  rating        Float    // Average rating (dataset range: 3.0 - 4.9)
+
+  cart_items  CartItem[]
+  order_items OrderItem[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([restaurant_id])
+  @@index([veg_type])
+  @@index([jain_friendly])
+  @@index([price])
+  @@index([restaurant_id, veg_type])
+  @@map("dishes")
+}
+
+/// Registered application user.
+model User {
+  id            String  @id @default(cuid())
+  name          String
+  email         String  @unique
+  password_hash String? // Nullable for hackathon/demo accounts
+
+  profile       UserProfile?
+  carts         Cart[]
+  orders        Order[]
+  confirmations Confirmation[]
+  conversations Conversation[]
+  password_reset_tokens PasswordResetToken[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("users")
+}
+
+/// Dietary preferences, allergen exclusions, location, and budget (aligned with intents.json).
+model UserProfile {
+  id      String @id @default(cuid())
+  user_id String @unique
+  user    User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  diet      DietType
+  allergens String[] @default([]) // Native PostgreSQL TEXT[] array
+  city      String
+  budget    Int?     // Optional budget in rupees (e.g., 400)
+  address   String?
+  lat       Float?   // Used with Restaurant.lat for ETA calculations
+  lng       Float?   // Used with Restaurant.lng for ETA calculations
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("user_profiles")
+}
+
+/// Shopping cart belonging to a user (scoped to one active restaurant when populated).
+model Cart {
+  id            String      @id @default(cuid())
+  user_id       String
+  user          User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  restaurant_id String?
+  restaurant    Restaurant? @relation(fields: [restaurant_id], references: [id], onDelete: SetNull)
+
+  status CartStatus @default(ACTIVE)
+  items  CartItem[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([user_id, status])
+  @@map("carts")
+}
+
+/// Individual dish line item inside a Cart.
+model CartItem {
+  id      String @id @default(cuid())
+  cart_id String
+  cart    Cart   @relation(fields: [cart_id], references: [id], onDelete: Cascade)
+  dish_id String
+  dish    Dish   @relation(fields: [dish_id], references: [id], onDelete: Restrict)
+
+  quantity   Int
+  unit_price Int // Snapshot of Dish.price in rupees at the time it was added
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([cart_id, dish_id]) // One row per dish per cart
+  @@map("cart_items")
+}
+
+/// Customer order placed against a single restaurant.
+model Order {
+  id            String     @id @default(cuid())
+  user_id       String
+  user          User       @relation(fields: [user_id], references: [id], onDelete: Restrict)
+  restaurant_id String
+  restaurant    Restaurant @relation(fields: [restaurant_id], references: [id], onDelete: Restrict)
+
+  status                OrderStatus @default(PENDING_CONFIRMATION)
+  total_amount          Int         // Total order amount in rupees
+  estimated_eta_minutes Int?        // prep_minutes + travel time from restaurant lat/lng
+  delivery_address      String?
+
+  items         OrderItem[]
+  confirmations Confirmation[]
+
+  placed_at  DateTime?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @updatedAt
+
+  @@index([user_id])
+  @@index([restaurant_id])
+  @@index([status])
+  @@map("orders")
+}
+
+/// Snapshot line item belonging to an Order (preserves price and name over time).
+model OrderItem {
+  id       String @id @default(cuid())
+  order_id String
+  order    Order  @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  dish_id  String
+  dish     Dish   @relation(fields: [dish_id], references: [id], onDelete: Restrict)
+
+  dish_name  String // Historical snapshot of Dish.name
+  quantity   Int
+  unit_price Int    // Historical snapshot of Dish.price in rupees
+  line_total Int    // quantity * unit_price
+
+  created_at DateTime @default(now())
+
+  @@index([order_id])
+  @@index([dish_id])
+  @@map("order_items")
+}
+
+/// Explicit human-in-the-loop confirmation record before placing orders
+/// (and second confirmation for high-value orders, e.g., above INR 2000).
+model Confirmation {
+  id       String  @id @default(cuid())
+  user_id  String
+  user     User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  order_id String?
+  order    Order?  @relation(fields: [order_id], references: [id], onDelete: SetNull)
+
+  action_type                  String             // e.g., "PLACE_ORDER", "HIGH_VALUE_ORDER"
+  summary                      String             // Plain summary shown to user before approval
+  amount                       Int                // Order amount in rupees requiring confirmation
+  requires_second_confirmation Boolean            @default(false)
+  status                       ConfirmationStatus @default(PENDING)
+
+  expires_at   DateTime
+  responded_at DateTime?
+  created_at   DateTime  @default(now())
+  updated_at   DateTime  @updatedAt
+
+  @@index([user_id, status])
+  @@index([order_id])
+  @@map("confirmations")
+}
+/// A conversation belonging to one registered user.
+model Conversation {
+  id      String @id @default(cuid())
+  user_id String
+  user    User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  title    String      @default("New chat")
+  messages ChatMessage[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([user_id, updated_at])
+  @@map("conversations")
+}
+
+/// Individual messages inside a conversation.
+model ChatMessage {
+  id              String       @id @default(cuid())
+  conversation_id String
+  conversation    Conversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  role    ChatRole
+  content String @db.Text
+
+  created_at DateTime @default(now())
+
+  @@index([conversation_id, created_at])
+  @@map("chat_messages")
+}
+/// Secure, temporary password-reset tokens.
+model PasswordResetToken {
+  id         String   @id @default(cuid())
+  user_id    String
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  token_hash String   @unique
+  expires_at DateTime
+  used_at    DateTime?
+
+  created_at DateTime @default(now())
+
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("password_reset_tokens")
+}

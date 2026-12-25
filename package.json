@@ -1,0 +1,45 @@
+{
+  "name": "twiggy-genie",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Twiggy Genie - AI food ordering hackathon project (Phase 1: Dataset & PostgreSQL/Prisma setup)",
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "evals"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc --noEmit -p tsconfig.prisma.json",
+    "backend:dev": "npm run dev --workspace=@twiggy/backend",
+    "backend:start": "npm run start --workspace=@twiggy/backend",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "prisma:migrate:dev": "prisma migrate dev",
+    "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:studio": "prisma studio",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:validate": "tsx prisma/validate.ts",
+    "db:verify:dataset": "tsx prisma/validate.ts --dataset-only"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.6.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
