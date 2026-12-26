@@ -1,4 +1,5 @@
 
+import { resolveLocationCoordinates } from "@twiggy/safety";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../errors/app-error.js";
 import type { UpdateProfileInput } from "../validators/profile.validator.js";
@@ -41,11 +42,28 @@ export async function updateProfile(
     );
   }
 
+  const dataToUpdate: UpdateProfileInput = { ...input };
+
+  // Automatically resolve internal coordinates server-side when city/address changes
+  // so users never need to enter latitude or longitude manually.
+  if (
+    (input.city !== undefined || input.address !== undefined) &&
+    input.lat === undefined &&
+    input.lng === undefined
+  ) {
+    const resolved = resolveLocationCoordinates(
+      input.city ?? existingProfile.city,
+      input.address ?? existingProfile.address
+    );
+    dataToUpdate.lat = resolved.lat;
+    dataToUpdate.lng = resolved.lng;
+  }
+
   const updatedProfile = await prisma.userProfile.update({
     where: {
       user_id: userId,
     },
-    data: input,
+    data: dataToUpdate,
   });
 
   return updatedProfile;

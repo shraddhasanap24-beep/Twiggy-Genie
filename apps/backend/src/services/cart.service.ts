@@ -1,4 +1,8 @@
 
+import {
+  findMatchingAllergens,
+  isDietAllowed,
+} from "@twiggy/safety";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../errors/app-error.js";
 
@@ -6,45 +10,6 @@ import type {
   AddCartItemInput,
   UpdateCartItemInput,
 } from "../validators/cart.validator.js";
-
-// Normalize common allergen names to prevent alias-based bypasses.
-function normalizeAllergen(value: string): string {
-  const normalized = value.toLowerCase().trim().replace(/[\s-]+/g, "_");
-
-  const aliases: Record<string, string> = {
-    peanut: "peanuts",
-    peanuts: "peanuts",
-    soy: "soy",
-    soya: "soy",
-    tree_nut: "tree_nuts",
-    tree_nuts: "tree_nuts",
-  };
-
-  return aliases[normalized] ?? normalized;
-}
-
-// Check whether a dish satisfies the user's dietary preference.
-function isDietAllowed(
-  diet: string,
-  vegType: string,
-  jainFriendly: boolean
-): boolean {
-  if (diet === "veg") return vegType === "veg";
-
-  if (diet === "egg") {
-    return vegType === "veg" || vegType === "egg";
-  }
-
-  if (diet === "jain") {
-    return vegType === "veg" && jainFriendly;
-  }
-
-  if (diet === "nonveg") {
-    return ["veg", "egg", "nonveg"].includes(vegType);
-  }
-
-  return false;
-}
 
 // Calculate and return the user's current cart.
 export async function getCart(userId: string) {
@@ -168,13 +133,10 @@ export async function addCartItem(
       );
     }
 
-    // 5. Check allergens.
-    const userAllergens = new Set(
-      profile.allergens.map(normalizeAllergen)
-    );
-
-    const matchingAllergens = dish.allergens.filter((allergen) =>
-      userAllergens.has(normalizeAllergen(allergen))
+    // 5. Check allergens (using shared alias-aware guardrail).
+    const matchingAllergens = findMatchingAllergens(
+      profile.allergens,
+      dish.allergens
     );
 
     if (matchingAllergens.length > 0) {
@@ -361,13 +323,10 @@ export async function updateCartItem(
       );
     }
 
-    // 5. Recheck allergens.
-    const userAllergens = new Set(
-      profile.allergens.map(normalizeAllergen)
-    );
-
-    const matchingAllergens = item.dish.allergens.filter((allergen) =>
-      userAllergens.has(normalizeAllergen(allergen))
+    // 5. Recheck allergens (using shared alias-aware guardrail).
+    const matchingAllergens = findMatchingAllergens(
+      profile.allergens,
+      item.dish.allergens
     );
 
     if (matchingAllergens.length > 0) {

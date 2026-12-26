@@ -1,4 +1,10 @@
 
+import {
+  calculateDeliveryEtaMinutes,
+  findMatchingAllergens,
+  isDietAllowed,
+  resolveLocationCoordinates,
+} from "@twiggy/safety";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../errors/app-error.js";
 
@@ -6,25 +12,6 @@ import type {
   PreviewOrderInput,
   PlaceOrderInput,
 } from "../validators/order.validator.js";
-
-// --------------------------------------------------
-// 1. ALLERGEN NORMALIZATION
-// --------------------------------------------------
-
-function normalizeAllergen(value: string): string {
-  const normalized = value.toLowerCase().trim().replace(/[\s-]+/g, "_");
-
-  const aliases: Record<string, string> = {
-    peanut: "peanuts",
-    peanuts: "peanuts",
-    soy: "soy",
-    soya: "soy",
-    tree_nut: "tree_nuts",
-    tree_nuts: "tree_nuts",
-  };
-
-  return aliases[normalized] ?? normalized;
-}
 
 // --------------------------------------------------
 // 2. ADDRESS NORMALIZATION
@@ -59,34 +46,6 @@ function createCartSnapshot(
 }
 
 // --------------------------------------------------
-// 4. DIETARY VALIDATION
-// --------------------------------------------------
-
-function isDietAllowed(
-  diet: string,
-  vegType: string,
-  jainFriendly: boolean
-): boolean {
-  if (diet === "veg") {
-    return vegType === "veg";
-  }
-
-  if (diet === "egg") {
-    return vegType === "veg" || vegType === "egg";
-  }
-
-  if (diet === "jain") {
-    return vegType === "veg" && jainFriendly;
-  }
-
-  if (diet === "nonveg") {
-    return ["veg", "egg", "nonveg"].includes(vegType);
-  }
-
-  return false;
-}
-
-// --------------------------------------------------
 // 5. CHECK DIET AND ALLERGEN RESTRICTIONS
 // --------------------------------------------------
 
@@ -104,10 +63,6 @@ function validateCartSafety(
     };
   }[]
 ): void {
-  const userAllergens = new Set(
-    profile.allergens.map(normalizeAllergen)
-  );
-
   for (const item of items) {
     const dish = item.dish;
 
@@ -125,8 +80,9 @@ function validateCartSafety(
       );
     }
 
-    const matchingAllergens = dish.allergens.filter((allergen) =>
-      userAllergens.has(normalizeAllergen(allergen))
+    const matchingAllergens = findMatchingAllergens(
+      profile.allergens,
+      dish.allergens
     );
 
     if (matchingAllergens.length > 0) {
@@ -143,70 +99,7 @@ function validateCartSafety(
 }
 
 // --------------------------------------------------
-// 6. DELIVERY DISTANCE
-// --------------------------------------------------
-
-function calculateDistanceKm(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number
-): number {
-  const toRadians = (degrees: number) =>
-    (degrees * Math.PI) / 180;
-
-  const earthRadiusKm = 6371;
-
-  const dLat = toRadians(lat2 - lat1);
-  const dLng = toRadians(lng2 - lng1);
-
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRadians(lat1)) *
-      Math.cos(toRadians(lat2)) *
-      Math.sin(dLng / 2) ** 2;
-
-  return (
-    earthRadiusKm *
-    2 *
-    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-  );
-}
-
-// --------------------------------------------------
-// 7. DELIVERY ETA
-// --------------------------------------------------
-
-function calculateETA(
-  prepMinutes: number[],
-  restaurantLat: number,
-  restaurantLng: number,
-  userLat: number,
-  userLng: number
-): number {
-  const preparationTime = Math.max(...prepMinutes);
-
-  const straightDistance = calculateDistanceKm(
-    restaurantLat,
-    restaurantLng,
-    userLat,
-    userLng
-  );
-
-  const roadDistance = straightDistance * 1.3;
-  const averageSpeedKmPerHour = 20;
-
-  const travelTime = Math.ceil(
-    (roadDistance / averageSpeedKmPerHour) * 60
-  );
-
-  const deliveryBuffer = 8;
-
-  return preparationTime + travelTime + deliveryBuffer;
-}
-
-// --------------------------------------------------
-// 8. DELIVERY CITY VALIDATION
+// 6. DELIVERY CITY VALIDATION
 // --------------------------------------------------
 
 function validateDeliveryCity(
@@ -341,25 +234,19 @@ export async function previewOrder(
       );
     }
 
-    // Require delivery coordinates.
-    if (
-      profile.lat === null ||
-      profile.lng === null
-    ) {
-      throw new AppError(
-        400,
-        "DELIVERY_LOCATION_REQUIRED",
-        "Please add delivery coordinates to your profile"
-      );
-    }
+    // Resolve delivery coordinates server-side when not explicitly saved.
+    const deliveryCoords =
+      profile.lat !== null && profile.lng !== null
+        ? { lat: profile.lat, lng: profile.lng }
+        : resolveLocationCoordinates(profile.city, deliveryAddress);
 
-    // Calculate ETA.
-    const estimatedEta = calculateETA(
+    // Calculate ETA using shared distance + prep formula.
+    const estimatedEta = calculateDeliveryEtaMinutes(
       cart.items.map((item) => item.dish.prep_minutes),
       cart.restaurant.lat,
       cart.restaurant.lng,
-      profile.lat,
-      profile.lng
+      deliveryCoords.lat,
+      deliveryCoords.lng
     );
 
     // --------------------------------------------------
@@ -1160,7 +1047,7 @@ export async function getOrderHistory(userId: string) {
       items: true,
     },
     orderBy: {
-      placed_at: "desc",
+      created_at: "desc",
     },
   });
 

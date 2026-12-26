@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { sendPasswordResetEmail } from "../lib/email.js";
 
+import { resolveLocationCoordinates } from "@twiggy/safety";
 import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../errors/app-error.js";
@@ -50,6 +51,7 @@ export async function signup(input: SignupInput) {
   }
 
   const passwordHash = await bcrypt.hash(input.password, 12);
+  const coords = resolveLocationCoordinates(input.city, input.address);
 
   try {
     const user = await prisma.user.create({
@@ -64,6 +66,8 @@ export async function signup(input: SignupInput) {
             city: input.city,
             budget: input.budget,
             address: input.address,
+            lat: coords.lat,
+            lng: coords.lng,
           },
         },
       },
@@ -127,6 +131,7 @@ export async function createEvaluationToken(input: EvalTokenInput) {
   const email = `eval-${randomUUID()}@twiggy.local`;
 
   const diet = input.diet === "eggetarian" ? "egg" : input.diet;
+  const coords = resolveLocationCoordinates(input.city);
 
   const user = await prisma.user.create({
     data: {
@@ -138,6 +143,9 @@ export async function createEvaluationToken(input: EvalTokenInput) {
           allergens: input.allergens,
           city: input.city,
           budget: input.budget,
+          address: `${input.city} Central, India`,
+          lat: coords.lat,
+          lng: coords.lng,
         },
       },
     },

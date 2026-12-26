@@ -1,5 +1,9 @@
-
 import type { Prisma } from "@prisma/client";
+import {
+  calculateDeliveryEtaMinutes,
+  getAllergenVariants,
+  resolveLocationCoordinates,
+} from "@twiggy/safety";
 
 import { notFoundError } from "../errors/app-error.js";
 import { prisma } from "../lib/prisma.js";
@@ -8,26 +12,6 @@ import type {
   GetMenuQuery,
   ListRestaurantsQuery,
 } from "../validators/restaurant.validator.js";
-
-// Convert common allergen spellings into equivalent database values.
-function getAllergenVariants(allergens: string[]): string[] {
-  const aliases: Record<string, string[]> = {
-    peanut: ["peanut", "peanuts"],
-    peanuts: ["peanut", "peanuts"],
-    soy: ["soy", "soya"],
-    soya: ["soy", "soya"],
-    tree_nut: ["tree_nut", "tree nut", "tree nuts"],
-    "tree nut": ["tree_nut", "tree nut", "tree nuts"],
-    "tree nuts": ["tree_nut", "tree nut", "tree nuts"],
-  };
-
-  const variants = allergens.flatMap((allergen) => {
-    const normalized = allergen.trim().toLowerCase();
-    return aliases[normalized] ?? [normalized];
-  });
-
-  return [...new Set(variants)];
-}
 
 export async function listRestaurants(query: ListRestaurantsQuery) {
   const where: Prisma.RestaurantWhereInput = {};
@@ -52,46 +36,115 @@ export async function listRestaurants(query: ListRestaurantsQuery) {
     where.price_band = query.price_band;
   }
 
+  // Dish-level filters: return restaurants serving at least one matching dish.
+  const dishSome: Prisma.DishWhereInput = {};
+  if (query.veg_type !== undefined) {
+    dishSome.veg_type = query.veg_type;
+  }
+  if (query.jain_friendly !== undefined) {
+    dishSome.jain_friendly = query.jain_friendly;
+  }
+  if (query.max_price !== undefined) {
+    dishSome.price = { lte: query.max_price };
+  }
+  if (Object.keys(dishSome).length > 0) {
+    where.dishes = { some: dishSome };
+  }
+
   if (query.search !== undefined) {
+    // Search structured name, cuisine, city, and dish names; never evaluate `description`.
     where.OR = [
       { name: { contains: query.search, mode: "insensitive" } },
       { cuisine: { contains: query.search, mode: "insensitive" } },
+      { city: { contains: query.search, mode: "insensitive" } },
+      { dishes: { some: { name: { contains: query.search, mode: "insensitive" } } } },
     ];
   }
 
-  const skip = (query.page - 1) * query.limit;
-
-  const [restaurants, total] = await Promise.all([
-    prisma.restaurant.findMany({
-      where,
-      skip,
-      take: query.limit,
-      orderBy: { id: "asc" },
-      select: {
-        id: true,
-        name: true,
-        city: true,
-        cuisine: true,
-        description: true,
-        lat: true,
-        lng: true,
-        rating: true,
-        open_hours: true,
-        is_open: true,
-        price_band: true,
-        _count: {
-          select: { dishes: true },
-        },
+  const allMatching = await prisma.restaurant.findMany({
+    where,
+    orderBy: { id: "asc" },
+    select: {
+      id: true,
+      name: true,
+      city: true,
+      cuisine: true,
+      description: true,
+      lat: true,
+      lng: true,
+      rating: true,
+      open_hours: true,
+      is_open: true,
+      price_band: true,
+      _count: {
+        select: { dishes: true },
       },
-    }),
-    prisma.restaurant.count({ where }),
-  ]);
+      dishes: query.search
+        ? {
+            where: {
+              name: { contains: query.search, mode: "insensitive" },
+            },
+            select: {
+              id: true,
+              name: true,
+              price: true,
+              veg_type: true,
+              jain_friendly: true,
+              spice_level: true,
+              prep_minutes: true,
+              rating: true,
+            },
+            orderBy: { rating: "desc" },
+            take: 5,
+          }
+        : {
+            select: {
+              prep_minutes: true,
+              price: true,
+            },
+            orderBy: { prep_minutes: "asc" },
+            take: 1,
+          },
+    },
+  });
 
-  return {
-    data: restaurants.map(({ _count, ...restaurant }) => ({
+  // Compute server-side estimated ETA from city center coordinates when needed.
+  const withEta = allMatching.map(({ _count, dishes, ...restaurant }) => {
+    const userCoords = resolveLocationCoordinates(query.city ?? restaurant.city);
+    const fastestPrep =
+      dishes.length > 0
+        ? Math.min(...dishes.map((d) => d.prep_minutes))
+        : 15;
+    const estimated_eta_minutes = calculateDeliveryEtaMinutes(
+      [fastestPrep],
+      restaurant.lat,
+      restaurant.lng,
+      userCoords.lat,
+      userCoords.lng
+    );
+    return {
       ...restaurant,
       dish_count: _count.dishes,
-    })),
+      estimated_eta_minutes,
+      ...(query.search
+        ? {
+            matching_dishes: dishes,
+          }
+        : {}),
+    };
+  });
+
+  const filtered =
+    query.max_eta !== undefined
+      ? withEta.filter((r) => r.estimated_eta_minutes <= query.max_eta!)
+      : withEta;
+
+  const total = filtered.length;
+  const skip = (query.page - 1) * query.limit;
+  const pageData = filtered.slice(skip, skip + query.limit);
+
+  return {
+    data: pageData,
     pagination: {
       page: query.page,
       limit: query.limit,
@@ -215,9 +268,12 @@ export async function getRestaurantMenu(
     where.jain_friendly = query.jain_friendly;
   }
 
-  // Apply optional price filter.
-  if (query.max_price !== undefined) {
-    where.price = { lte: query.max_price };
+  // Apply optional price range filters.
+  if (query.min_price !== undefined || query.max_price !== undefined) {
+    where.price = {
+      ...(query.min_price !== undefined ? { gte: query.min_price } : {}),
+      ...(query.max_price !== undefined ? { lte: query.max_price } : {}),
+    };
   }
 
   // Apply optional spice filter.

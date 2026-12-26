@@ -98,11 +98,15 @@ function createMcpServer(token: string) {
     "search_restaurants",
     {
       description:
-        "Search restaurants using city, cuisine, availability, rating, price and search filters.",
+        "Search restaurants using city, cuisine, availability, dietary, budget, ETA, rating, price band, and search filters.",
       inputSchema: {
         city: z.string().optional(),
         cuisine: z.string().optional(),
         is_open: z.boolean().optional(),
+        veg_type: z.enum(["veg", "egg", "nonveg"]).optional(),
+        jain_friendly: z.boolean().optional(),
+        max_price: z.number().int().positive().optional(),
+        max_eta: z.number().int().positive().max(240).optional(),
         min_rating: z.number().min(0).max(5).optional(),
         price_band: z.number().int().min(1).max(4).optional(),
         search: z.string().optional(),
@@ -138,6 +142,7 @@ function createMcpServer(token: string) {
         restaurant_id: z.string().min(1).max(32),
         veg_type: z.enum(["veg", "egg", "nonveg"]).optional(),
         jain_friendly: z.boolean().optional(),
+        min_price: z.number().int().min(0).optional(),
         max_price: z.number().int().positive().optional(),
         max_spice: z.number().int().min(0).max(5).optional(),
         exclude_allergen: z.string().optional(),
@@ -287,9 +292,9 @@ server.registerTool(
   "preview_order",
   {
     description:
-      "MANDATORY CHECKOUT TOOL. When the user wants to place an order, proceed with checkout by calling this tool BEFORE showing any order preview or asking the user to confirm. If the delivery address is already available in conversation history, pass it as delivery_address. If no delivery address is available, ask the user for it first. This tool fetches the actual cart, validates delivery availability, calculates the real total and ETA, and returns a confirmation_id. Never invent or manually generate an order preview. Never call place_order before this tool succeeds.",
+      "MANDATORY CHECKOUT TOOL. When the user wants to place an order, proceed with checkout by calling this tool BEFORE showing any order preview or asking the user to confirm. Pass delivery_address if provided, or omit it to use the user's saved profile address. This tool fetches the actual cart, validates delivery availability, calculates the real total and ETA, and returns a confirmation_id. Never invent or manually generate an order preview. Never call place_order before this tool succeeds.",
     inputSchema: {
-      delivery_address: z.string().min(5).max(300),
+      delivery_address: z.string().min(5).max(300).optional(),
     },
   },
   async (input) => {

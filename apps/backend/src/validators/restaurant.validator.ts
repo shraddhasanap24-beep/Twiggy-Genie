@@ -16,6 +16,10 @@ export const listRestaurantsQuerySchema = z.object({
   city: z.string().trim().min(1).max(64).optional(),
   cuisine: z.string().trim().min(1).max(64).optional(),
   is_open: booleanQuerySchema.optional(),
+  veg_type: z.enum(VEG_TYPES).optional(),
+  jain_friendly: booleanQuerySchema.optional(),
+  max_price: z.coerce.number().int().positive().max(100000).optional(),
+  max_eta: z.coerce.number().int().positive().max(240).optional(),
   min_rating: z.coerce.number().min(0).max(5).optional(),
   price_band: z.coerce.number().int().min(1).max(4).optional(),
   search: z.string().trim().min(1).max(100).optional(),
@@ -26,6 +30,7 @@ export const listRestaurantsQuerySchema = z.object({
 export const getMenuQuerySchema = z.object({
   veg_type: z.enum(VEG_TYPES).optional(),
   jain_friendly: booleanQuerySchema.optional(),
+  min_price: z.coerce.number().int().min(0).max(100000).optional(),
   max_price: z.coerce.number().int().positive().max(100000).optional(),
   max_spice: z.coerce.number().int().min(0).max(5).optional(),
   exclude_allergen: z
