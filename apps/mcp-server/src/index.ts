@@ -261,14 +261,44 @@ function createMcpServer(token: string) {
 
 
   // TOOL: Clear the authenticated user's active cart.
+
+  // TOOL: Preview clearing the authenticated user's active cart.
+  server.registerTool(
+    "preview_clear_cart",
+    {
+      description:
+        "Create a preview before clearing the authenticated user's cart. This tool does not modify the cart. Always call it first, show the returned item count and total amount to the user, and ask for explicit approval. Never call clear_cart without that approval.",
+      inputSchema: {},
+    },
+    async () => {
+      console.log("[MCP TOOL CALLED] preview_clear_cart");
+
+      const result = await backendRequest(
+        "/api/cart/clear-preview",
+        token,
+        {
+          method: "POST",
+        }
+      );
+
+      console.log("[MCP TOOL RESULT] preview_clear_cart:", result);
+
+      return jsonResult(result);
+    }
+  );
+
+
+  // TOOL: Clear the authenticated user's active cart after approval.
   server.registerTool(
     "clear_cart",
     {
       description:
-        "Clear all items from the authenticated user's active cart. ONLY call this tool after the user explicitly approves clearing the cart. Never clear the cart without explicit approval.",
-      inputSchema: {},
+        "Clear the authenticated user's active cart using a confirmation_id returned by preview_clear_cart. ONLY call after the user explicitly approves the exact preview. Never invent a confirmation ID or call without approval.",
+      inputSchema: {
+        confirmation_id: z.string().min(1).max(64),
+      },
     },
-    async () => {
+    async (input) => {
       console.log("[MCP TOOL CALLED] clear_cart");
 
       const result = await backendRequest(
@@ -276,6 +306,9 @@ function createMcpServer(token: string) {
         token,
         {
           method: "DELETE",
+          body: {
+            confirmation_id: input.confirmation_id,
+          },
         }
       );
 
@@ -284,7 +317,6 @@ function createMcpServer(token: string) {
       return jsonResult(result);
     }
   );
-
 
   // TOOL 5: Preview the order before placement.
   
@@ -366,13 +398,38 @@ server.registerTool(
   );
 
     // TOOL 8: Cancel an existing order.
+    // TOOL 8: Preview order cancellation.
+  server.registerTool(
+    "preview_cancel_order",
+    {
+      description:
+        "Preview cancellation of an eligible order. MUST be called before cancel_order. Show the returned restaurant, amount and order status to the user, then ask for explicit approval. Never cancel based only on this preview.",
+      inputSchema: {
+        order_id: z.string().min(1).max(64),
+      },
+    },
+    async (input) => {
+      const result = await backendRequest(
+        `/api/orders/${encodeURIComponent(input.order_id)}/cancel-preview`,
+        token,
+        {
+          method: "POST",
+        }
+      );
+
+      return jsonResult(result);
+    }
+  );
+
+  // TOOL 9: Cancel an order using explicit confirmation.
   server.registerTool(
     "cancel_order",
     {
       description:
-        "Cancel an order belonging to the authenticated user. The backend checks whether the order is eligible for cancellation.",
+        "Confirm cancellation of an order. MUST only be called after preview_cancel_order and after the user explicitly approves the cancellation. Pass the confirmation_id returned by the preview. Never invent a confirmation ID or assume approval.",
       inputSchema: {
         order_id: z.string().min(1).max(64),
+        confirmation_id: z.string().min(1).max(64),
       },
     },
     async (input) => {
@@ -381,6 +438,9 @@ server.registerTool(
         token,
         {
           method: "POST",
+          body: {
+            confirmation_id: input.confirmation_id,
+          },
         }
       );
 

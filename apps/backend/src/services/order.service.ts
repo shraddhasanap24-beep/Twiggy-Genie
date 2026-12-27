@@ -890,11 +890,115 @@ export async function trackOrder(
 // 12. CANCEL ORDER
 // --------------------------------------------------
 
-export async function cancelOrder(
+export async function previewCancelOrder(
   userId: string,
   orderId: string
 ) {
+  const order = await prisma.order.findFirst({
+    where: {
+      id: orderId,
+      user_id: userId,
+    },
+    include: {
+      restaurant: {
+        select: {
+          name: true,
+        },
+      },
+    },
+  });
+
+  if (!order) {
+    throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
+  }
+
+  if (
+    order.status !== "PENDING_CONFIRMATION" &&
+    order.status !== "CONFIRMED"
+  ) {
+    throw new AppError(
+      400,
+      "ORDER_CANNOT_BE_CANCELLED",
+      `Order cannot be cancelled in ${order.status} status`
+    );
+  }
+
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+  const confirmation = await prisma.confirmation.create({
+    data: {
+      user_id: userId,
+      order_id: order.id,
+      action_type: "CANCEL_ORDER",
+      summary: `Cancel order from ${order.restaurant.name} worth Rs. ${order.total_amount}?`,
+      amount: order.total_amount,
+      expires_at: expiresAt,
+    },
+  });
+
+  return {
+    order_id: order.id,
+    restaurant: order.restaurant.name,
+    amount: order.total_amount,
+    current_status: order.status,
+    confirmation: {
+      confirmation_id: confirmation.id,
+      expires_at: confirmation.expires_at,
+    },
+    message: "Review this cancellation and explicitly confirm before proceeding.",
+  };
+}
+
+
+export async function cancelOrder(
+  userId: string,
+  orderId: string,
+  confirmationId: string
+) {
+  // Mark an expired confirmation outside the transaction.
+  const expired = await prisma.confirmation.updateMany({
+    where: {
+      id: confirmationId,
+      user_id: userId,
+      order_id: orderId,
+      action_type: "CANCEL_ORDER",
+      status: "PENDING",
+      expires_at: {
+        lte: new Date(),
+      },
+    },
+    data: {
+      status: "EXPIRED",
+    },
+  });
+
+  if (expired.count === 1) {
+    throw new AppError(
+      400,
+      "CONFIRMATION_EXPIRED",
+      "Cancellation confirmation has expired"
+    );
+  }
+
   return prisma.$transaction(async (tx) => {
+    const confirmation = await tx.confirmation.findFirst({
+      where: {
+        id: confirmationId,
+        user_id: userId,
+        order_id: orderId,
+        action_type: "CANCEL_ORDER",
+        status: "PENDING",
+      },
+    });
+
+    if (!confirmation) {
+      throw new AppError(
+        404,
+        "CONFIRMATION_NOT_FOUND",
+        "Valid cancellation confirmation not found"
+      );
+    }
+
     const order = await tx.order.findFirst({
       where: {
         id: orderId,
@@ -903,14 +1007,9 @@ export async function cancelOrder(
     });
 
     if (!order) {
-      throw new AppError(
-        404,
-        "ORDER_NOT_FOUND",
-        "Order not found"
-      );
+      throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
     }
 
-    // Only pending or confirmed orders can be cancelled.
     if (
       order.status !== "PENDING_CONFIRMATION" &&
       order.status !== "CONFIRMED"
@@ -922,16 +1021,50 @@ export async function cancelOrder(
       );
     }
 
-    const updatedOrder = await tx.order.update({
+    const claimed = await tx.confirmation.updateMany({
+      where: {
+        id: confirmation.id,
+        user_id: userId,
+        order_id: orderId,
+        action_type: "CANCEL_ORDER",
+        status: "PENDING",
+        expires_at: {
+          gt: new Date(),
+        },
+      },
+      data: {
+        status: "APPROVED",
+        responded_at: new Date(),
+      },
+    });
+
+    if (claimed.count !== 1) {
+      throw new AppError(
+        409,
+        "CONFIRMATION_EXPIRED_OR_USED",
+        "Cancellation confirmation is no longer valid. Please preview again."
+      );
+    }
+
+    const updatedOrder = await tx.order.updateMany({
       where: {
         id: order.id,
+        user_id: userId,
+        status: order.status,
       },
       data: {
         status: "CANCELLED",
       },
     });
 
-    // Reject pending confirmations for this order.
+    if (updatedOrder.count !== 1) {
+      throw new AppError(
+        409,
+        "ORDER_STATUS_CHANGED",
+        "Order status changed. Please check the order again."
+      );
+    }
+
     await tx.confirmation.updateMany({
       where: {
         order_id: order.id,
@@ -945,9 +1078,9 @@ export async function cancelOrder(
     });
 
     return {
-      order: updatedOrder,
-      message:
-        "Your order has been cancelled successfully.",
+      order_id: order.id,
+      status: "CANCELLED",
+      message: "Your order has been cancelled successfully.",
     };
   });
 }

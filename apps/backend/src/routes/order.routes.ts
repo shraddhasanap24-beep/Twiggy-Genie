@@ -6,8 +6,9 @@ import {
   placeOrderController,
   trackOrderController,
   cancelOrderController,
+  previewCancelOrderController,
   simulateOrderStatusController,
-    getOrderHistoryController,
+  getOrderHistoryController,
 } from "../controllers/order.controller.js";
 
 import { authenticate } from "../middleware/auth.middleware.js";
@@ -17,6 +18,7 @@ import {
   previewOrderSchema,
   placeOrderSchema,
   orderIdParamSchema,
+  cancelOrderSchema,
 } from "../validators/order.validator.js";
 
 export const orderRouter = Router();
@@ -47,9 +49,18 @@ orderRouter.get(
 );
 
 // Cancel an existing order.
+// Preview cancellation before asking for user approval.
+orderRouter.post(
+  "/:id/cancel-preview",
+  validateRequest(orderIdParamSchema, "params"),
+  previewCancelOrderController
+);
+
+// Cancel only with a valid confirmation ID.
 orderRouter.post(
   "/:id/cancel",
   validateRequest(orderIdParamSchema, "params"),
+  validateRequest(cancelOrderSchema, "body"),
   cancelOrderController
 );
 orderRouter.post(

@@ -1,5 +1,4 @@
 
-
 import type { Request, Response } from "express";
 
 import { asyncHandler } from "../middleware/async-handler.js";
@@ -9,6 +8,7 @@ import {
   addCartItem,
   updateCartItem,
   removeCartItem,
+  previewClearCart,
   clearCart,
 } from "../services/cart.service.js";
 
@@ -54,6 +54,19 @@ export const updateCartItemController = asyncHandler(
   }
 );
 
+// POST /api/cart/clear-preview
+export const previewClearCartController = asyncHandler(
+  async (req: Request, res: Response) => {
+    const preview = await previewClearCart(req.user!.id);
+
+    res.status(200).json({
+      success: true,
+      message: "Cart clearing preview created",
+      data: { preview },
+    });
+  }
+);
+
 // DELETE /api/cart/items/:id
 export const removeCartItemController = asyncHandler(
   async (req: Request, res: Response) => {
@@ -73,7 +86,10 @@ export const removeCartItemController = asyncHandler(
 // DELETE /api/cart
 export const clearCartController = asyncHandler(
   async (req: Request, res: Response) => {
-    const cart = await clearCart(req.user!.id);
+    const cart = await clearCart(
+      req.user!.id,
+      req.body.confirmation_id
+    );
 
     res.status(200).json({
       success: true,

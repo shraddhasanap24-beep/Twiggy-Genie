@@ -9,6 +9,7 @@ import {
   cancelOrder,
   simulateOrderStatus,
   getOrderHistory,
+  previewCancelOrder,
 } from "../services/order.service.js";
 
 // 1. Preview order
@@ -52,9 +53,30 @@ export const trackOrderController = asyncHandler(
 );
 
 // 4. Cancel order
+// 4. Preview order cancellation
+export const previewCancelOrderController = asyncHandler(
+  async (req: Request, res: Response) => {
+    const result = await previewCancelOrder(
+      req.user!.id,
+      req.params.id
+    );
+
+    res.status(201).json({
+      success: true,
+      message: "Cancellation preview created successfully",
+      data: result,
+    });
+  }
+);
+
+// 5. Confirm order cancellation
 export const cancelOrderController = asyncHandler(
   async (req: Request, res: Response) => {
-    const result = await cancelOrder(req.user!.id, req.params.id);
+    const result = await cancelOrder(
+      req.user!.id,
+      req.params.id,
+      req.body.confirmation_id
+    );
 
     res.status(200).json({
       success: true,
@@ -63,7 +85,6 @@ export const cancelOrderController = asyncHandler(
     });
   }
 );
-
 // 5. Simulate order status
 export const simulateOrderStatusController = asyncHandler(
   async (req: Request, res: Response) => {

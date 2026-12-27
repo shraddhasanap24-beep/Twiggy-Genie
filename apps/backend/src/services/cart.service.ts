@@ -428,33 +428,231 @@ export async function removeCartItem(
   return getCart(userId);
 }
 
-export async function clearCart(userId: string) {
-  await prisma.$transaction(async (tx) => {
-    const cart = await tx.cart.findFirst({
-      where: {
-        user_id: userId,
-        status: "ACTIVE",
-      },
-    });
 
-    if (!cart) {
-      return;
-    }
-
-    await tx.cartItem.deleteMany({
-      where: {
-        cart_id: cart.id,
-      },
-    });
-
-    await tx.cart.update({
-      where: { id: cart.id },
-      data: {
-        restaurant_id: null,
-      },
-    });
+// Create a stable snapshot of the cart for confirmation checks.
+function createCartSnapshot(cart: {
+  id: string;
+  restaurant_id: string | null;
+  items: {
+    id: string;
+    dish_id: string;
+    quantity: number;
+    unit_price: number;
+  }[];
+}) {
+  return JSON.stringify({
+    cart_id: cart.id,
+    restaurant_id: cart.restaurant_id,
+    items: [...cart.items]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((item) => ({
+        id: item.id,
+        dish_id: item.dish_id,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+      })),
   });
+}
+
+// Preview cart clearing. This does NOT modify the cart.
+export async function previewClearCart(userId: string) {
+  const cart = await prisma.cart.findFirst({
+    where: {
+      user_id: userId,
+      status: "ACTIVE",
+    },
+    include: {
+      items: {
+        select: {
+          id: true,
+          dish_id: true,
+          quantity: true,
+          unit_price: true,
+        },
+      },
+    },
+  });
+
+  if (!cart || cart.items.length === 0) {
+    throw new AppError(
+      400,
+      "CART_EMPTY",
+      "Your cart is already empty."
+    );
+  }
+
+  const totalAmount = cart.items.reduce(
+    (total, item) => total + item.quantity * item.unit_price,
+    0
+  );
+
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+  const confirmation = await prisma.confirmation.create({
+    data: {
+      user_id: userId,
+      action_type: "CLEAR_CART",
+      summary: `Clear ${cart.items.length} cart item(s), worth Rs. ${totalAmount}?`,
+      cart_snapshot: createCartSnapshot(cart),
+      amount: totalAmount,
+      requires_second_confirmation: false,
+      expires_at: expiresAt,
+    },
+  });
+
+  return {
+    confirmation_id: confirmation.id,
+    action: "CLEAR_CART",
+    summary: confirmation.summary,
+    item_count: cart.items.length,
+    total_amount: totalAmount,
+    expires_at: confirmation.expires_at,
+    requires_explicit_approval: true,
+  };
+}
+
+// Clear the cart only after a valid, matching confirmation.
+export async function clearCart(
+  userId: string,
+  confirmationId: string
+) {
+  const existingConfirmation = await prisma.confirmation.findFirst({
+    where: {
+      id: confirmationId,
+      user_id: userId,
+      action_type: "CLEAR_CART",
+    },
+  });
+
+  if (!existingConfirmation) {
+    throw new AppError(
+      404,
+      "CONFIRMATION_NOT_FOUND",
+      "Invalid cart-clearing confirmation ID."
+    );
+  }
+
+  if (existingConfirmation.status !== "PENDING") {
+    throw new AppError(
+      400,
+      "CONFIRMATION_ALREADY_USED",
+      "This confirmation has already been used or rejected."
+    );
+  }
+
+  if (existingConfirmation.expires_at <= new Date()) {
+    await prisma.confirmation.updateMany({
+      where: {
+        id: confirmationId,
+        user_id: userId,
+        action_type: "CLEAR_CART",
+        status: "PENDING",
+        expires_at: {
+          lte: new Date(),
+        },
+      },
+      data: {
+        status: "EXPIRED",
+      },
+    });
+
+    throw new AppError(
+      400,
+      "CONFIRMATION_EXPIRED",
+      "Your confirmation has expired. Please preview again."
+    );
+  }
+
+  await prisma.$transaction(
+    async (tx) => {
+      const confirmation = await tx.confirmation.findFirst({
+        where: {
+          id: confirmationId,
+          user_id: userId,
+          action_type: "CLEAR_CART",
+        },
+      });
+
+      if (!confirmation || confirmation.status !== "PENDING") {
+        throw new AppError(
+          400,
+          "CONFIRMATION_ALREADY_USED",
+          "This confirmation has already been used or rejected."
+        );
+      }
+
+      const cart = await tx.cart.findFirst({
+        where: {
+          user_id: userId,
+          status: "ACTIVE",
+        },
+        include: {
+          items: {
+            select: {
+              id: true,
+              dish_id: true,
+              quantity: true,
+              unit_price: true,
+            },
+          },
+        },
+      });
+
+      if (
+        !cart ||
+        cart.items.length === 0 ||
+        !confirmation.cart_snapshot ||
+        createCartSnapshot(cart) !== confirmation.cart_snapshot
+      ) {
+        throw new AppError(
+          409,
+          "CART_CHANGED",
+          "Your cart has changed since the preview. Please preview again."
+        );
+      }
+
+      // Atomically consume the confirmation exactly once.
+      const consumed = await tx.confirmation.updateMany({
+        where: {
+          id: confirmationId,
+          user_id: userId,
+          action_type: "CLEAR_CART",
+          status: "PENDING",
+          expires_at: { gt: new Date() },
+        },
+        data: {
+          status: "APPROVED",
+          responded_at: new Date(),
+        },
+      });
+
+      if (consumed.count !== 1) {
+        throw new AppError(
+          409,
+          "CONFIRMATION_ALREADY_USED",
+          "This confirmation has already been used."
+        );
+      }
+
+      await tx.cartItem.deleteMany({
+        where: {
+          cart_id: cart.id,
+        },
+      });
+
+      await tx.cart.update({
+        where: {
+          id: cart.id,
+        },
+        data: {
+          restaurant_id: null,
+        },
+      });
+    },
+    {
+      isolationLevel: "Serializable",
+    }
+  );
 
   return getCart(userId);
 }
-
