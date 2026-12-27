@@ -16,6 +16,10 @@ export const updateCartItemSchema = z.object({
 export const cartItemIdParamSchema = z.object({
   id: z.string().trim().min(1).max(32),
 });
+// Validate confirmation before clearing the cart.
+export const clearCartSchema = z.object({
+  confirmation_id: z.string().trim().min(1, "Confirmation ID is required").max(64),
+});
 
 // TypeScript types inferred from Zod schemas.
 export type AddCartItemInput = z.infer<typeof addCartItemSchema>;
@@ -23,3 +27,4 @@ export type AddCartItemInput = z.infer<typeof addCartItemSchema>;
 export type UpdateCartItemInput = z.infer<typeof updateCartItemSchema>;
 
 export type CartItemIdParam = z.infer<typeof cartItemIdParamSchema>;
+export type ClearCartInput = z.infer<typeof clearCartSchema>;

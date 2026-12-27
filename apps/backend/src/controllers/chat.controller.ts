@@ -16,9 +16,16 @@ type ChatHistory = {
   content: string;
 }[];
 
+
 function isExplicitApproval(message: string): boolean {
-  return /^(yes|yes please|yeah|yep|sure|confirm|confirmed|approve|approved|place it|place my order|go ahead|proceed)[.! ]*$/i.test(
-    message.trim()
+  const normalized = message
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,]+$/g, "")
+    .replace(/\s+/g, " ");
+
+  return /^(?:yes|yes please|yeah|yep|sure|confirm|confirmed|approve|approved|place it|place my order|go ahead|proceed|haan|han|haan ji|han ji|ji haan|ji han|हाँ|हां|जी हाँ|जी हां|haan kar do|han kar do|haan kardo|han kardo|हाँ कर दो|हां कर दो|हाँ करदो|हां करदो|haan please|haan order place karo|order place karo|order confirm karo|confirm kar do|confirm karo|kar do|कर दो|ऑर्डर प्लेस करो|ऑर्डर कन्फर्म करो)$/i.test(
+    normalized
   );
 }
 
@@ -31,10 +38,11 @@ function assistantAskedForOrderApproval(
     return false;
   }
 
-  return /review.*order|order.*confirm|confirm.*order|additional.*confirm|additional.*approval|second.*confirm|approve.*order/i.test(
+  return /confirm.{0,80}place.{0,40}order|place.{0,40}order|order.{0,80}confirm.{0,80}place|approve.{0,40}order|additional.{0,40}confirm|additional.{0,40}approval|second.{0,40}confirm|do you approve|kya aap.{0,100}(?:confirm|place)|order.{0,80}(?:confirm|place).{0,80}(?:chahte|karna)/i.test(
     lastMessage.content
   );
 }
+
 async function saveAssistantReply(
   userId: string,
   conversationId: string,

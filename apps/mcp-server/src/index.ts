@@ -98,11 +98,15 @@ function createMcpServer(token: string) {
     "search_restaurants",
     {
       description:
-        "Search restaurants using city, cuisine, availability, rating, price and search filters.",
+        "Search restaurants using city, cuisine, availability, dietary, budget, ETA, rating, price band, and search filters.",
       inputSchema: {
         city: z.string().optional(),
         cuisine: z.string().optional(),
         is_open: z.boolean().optional(),
+        veg_type: z.enum(["veg", "egg", "nonveg"]).optional(),
+        jain_friendly: z.boolean().optional(),
+        max_price: z.number().int().positive().optional(),
+        max_eta: z.number().int().positive().max(240).optional(),
         min_rating: z.number().min(0).max(5).optional(),
         price_band: z.number().int().min(1).max(4).optional(),
         search: z.string().optional(),
@@ -138,6 +142,7 @@ function createMcpServer(token: string) {
         restaurant_id: z.string().min(1).max(32),
         veg_type: z.enum(["veg", "egg", "nonveg"]).optional(),
         jain_friendly: z.boolean().optional(),
+        min_price: z.number().int().min(0).optional(),
         max_price: z.number().int().positive().optional(),
         max_spice: z.number().int().min(0).max(5).optional(),
         exclude_allergen: z.string().optional(),
@@ -256,14 +261,44 @@ function createMcpServer(token: string) {
 
 
   // TOOL: Clear the authenticated user's active cart.
+
+  // TOOL: Preview clearing the authenticated user's active cart.
+  server.registerTool(
+    "preview_clear_cart",
+    {
+      description:
+        "Create a preview before clearing the authenticated user's cart. This tool does not modify the cart. Always call it first, show the returned item count and total amount to the user, and ask for explicit approval. Never call clear_cart without that approval.",
+      inputSchema: {},
+    },
+    async () => {
+      console.log("[MCP TOOL CALLED] preview_clear_cart");
+
+      const result = await backendRequest(
+        "/api/cart/clear-preview",
+        token,
+        {
+          method: "POST",
+        }
+      );
+
+      console.log("[MCP TOOL RESULT] preview_clear_cart:", result);
+
+      return jsonResult(result);
+    }
+  );
+
+
+  // TOOL: Clear the authenticated user's active cart after approval.
   server.registerTool(
     "clear_cart",
     {
       description:
-        "Clear all items from the authenticated user's active cart. ONLY call this tool after the user explicitly approves clearing the cart. Never clear the cart without explicit approval.",
-      inputSchema: {},
+        "Clear the authenticated user's active cart using a confirmation_id returned by preview_clear_cart. ONLY call after the user explicitly approves the exact preview. Never invent a confirmation ID or call without approval.",
+      inputSchema: {
+        confirmation_id: z.string().min(1).max(64),
+      },
     },
-    async () => {
+    async (input) => {
       console.log("[MCP TOOL CALLED] clear_cart");
 
       const result = await backendRequest(
@@ -271,6 +306,9 @@ function createMcpServer(token: string) {
         token,
         {
           method: "DELETE",
+          body: {
+            confirmation_id: input.confirmation_id,
+          },
         }
       );
 
@@ -280,16 +318,15 @@ function createMcpServer(token: string) {
     }
   );
 
-
   // TOOL 5: Preview the order before placement.
   
 server.registerTool(
   "preview_order",
   {
     description:
-      "MANDATORY CHECKOUT TOOL. When the user wants to place an order, proceed with checkout by calling this tool BEFORE showing any order preview or asking the user to confirm. If the delivery address is already available in conversation history, pass it as delivery_address. If no delivery address is available, ask the user for it first. This tool fetches the actual cart, validates delivery availability, calculates the real total and ETA, and returns a confirmation_id. Never invent or manually generate an order preview. Never call place_order before this tool succeeds.",
+      "MANDATORY CHECKOUT TOOL. When the user wants to place an order, proceed with checkout by calling this tool BEFORE showing any order preview or asking the user to confirm. Pass delivery_address if provided, or omit it to use the user's saved profile address. This tool fetches the actual cart, validates delivery availability, calculates the real total and ETA, and returns a confirmation_id. Never invent or manually generate an order preview. Never call place_order before this tool succeeds.",
     inputSchema: {
-      delivery_address: z.string().min(5).max(300),
+      delivery_address: z.string().min(5).max(300).optional(),
     },
   },
   async (input) => {
@@ -361,13 +398,38 @@ server.registerTool(
   );
 
     // TOOL 8: Cancel an existing order.
+    // TOOL 8: Preview order cancellation.
+  server.registerTool(
+    "preview_cancel_order",
+    {
+      description:
+        "Preview cancellation of an eligible order. MUST be called before cancel_order. Show the returned restaurant, amount and order status to the user, then ask for explicit approval. Never cancel based only on this preview.",
+      inputSchema: {
+        order_id: z.string().min(1).max(64),
+      },
+    },
+    async (input) => {
+      const result = await backendRequest(
+        `/api/orders/${encodeURIComponent(input.order_id)}/cancel-preview`,
+        token,
+        {
+          method: "POST",
+        }
+      );
+
+      return jsonResult(result);
+    }
+  );
+
+  // TOOL 9: Cancel an order using explicit confirmation.
   server.registerTool(
     "cancel_order",
     {
       description:
-        "Cancel an order belonging to the authenticated user. The backend checks whether the order is eligible for cancellation.",
+        "Confirm cancellation of an order. MUST only be called after preview_cancel_order and after the user explicitly approves the cancellation. Pass the confirmation_id returned by the preview. Never invent a confirmation ID or assume approval.",
       inputSchema: {
         order_id: z.string().min(1).max(64),
+        confirmation_id: z.string().min(1).max(64),
       },
     },
     async (input) => {
@@ -376,6 +438,9 @@ server.registerTool(
         token,
         {
           method: "POST",
+          body: {
+            confirmation_id: input.confirmation_id,
+          },
         }
       );
 

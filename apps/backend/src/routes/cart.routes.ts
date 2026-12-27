@@ -6,6 +6,7 @@ import {
   addCartItemController,
   updateCartItemController,
   removeCartItemController,
+  previewClearCartController,
   clearCartController,
 } from "../controllers/cart.controller.js";
 
@@ -16,6 +17,7 @@ import {
   addCartItemSchema,
   updateCartItemSchema,
   cartItemIdParamSchema,
+  clearCartSchema,
 } from "../validators/cart.validator.js";
 
 export const cartRouter = Router();
@@ -28,7 +30,17 @@ cartRouter.use(authenticate);
 cartRouter.get("/", getCartController);
 
 // DELETE /api/cart
-cartRouter.delete("/", clearCartController);
+// POST /api/cart/clear-preview
+// Preview the cart before requesting approval to clear it.
+cartRouter.post("/clear-preview", previewClearCartController);
+
+// DELETE /api/cart
+// Clear the cart only with a valid confirmation.
+cartRouter.delete(
+  "/",
+  validateRequest(clearCartSchema, "body"),
+  clearCartController
+);
 
 // POST /api/cart/items
 // Add a dish to the cart.
@@ -46,9 +58,8 @@ cartRouter.patch(
   validateRequest(updateCartItemSchema, "body"),
   updateCartItemController
 );
-
-// DELETE /api/cart/items/:id
-// Remove a dish from the cart.
+// POST /api/cart/clear-preview
+// Preview the cart before requesting approval to clear it.
 cartRouter.delete(
   "/items/:id",
   validateRequest(cartItemIdParamSchema, "params"),

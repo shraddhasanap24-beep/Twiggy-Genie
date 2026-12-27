@@ -10,6 +10,10 @@ export const placeOrderSchema = z.object({
   confirmation_id: z.string().trim().min(1).max(64),
   second_confirmation_id: z.string().trim().min(1).max(64).optional(),
 });
+// Request body for cancelling an order.
+export const cancelOrderSchema = z.object({
+  confirmation_id: z.string().trim().min(1).max(64),
+});
 
 // Request parameters for tracking or cancelling an order.
 export const orderIdParamSchema = z.object({

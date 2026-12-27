@@ -249,6 +249,7 @@ model Confirmation {
 
   action_type                  String             // e.g., "PLACE_ORDER", "HIGH_VALUE_ORDER"
   summary                      String             // Plain summary shown to user before approval
+  cart_snapshot                String?
   amount                       Int                // Order amount in rupees requiring confirmation
   requires_second_confirmation Boolean            @default(false)
   status                       ConfirmationStatus @default(PENDING)
