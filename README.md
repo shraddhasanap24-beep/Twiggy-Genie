@@ -63,7 +63,7 @@ No screenshot files are currently committed to this repository. Before final sub
 | --- | --- |
 | Frontend | React 19, TypeScript, Vite, Framer Motion |
 | Backend | Node.js 20+, Express 4, TypeScript, Zod |
-| Database | PostgreSQL, Prisma ORM (`6.6.0` in root `package.json`) |
+| Database | PostgreSQL, Prisma ORM (`6.19.3` installed; root dependency range `^6.6.0`) |
 | AI | Google Gemini (`@google/genai`, model `gemini-3.5-flash-lite`) |
 | MCP Server | `@modelcontextprotocol/sdk` (Streamable HTTP transport) |
 | Auth & Email | `jsonwebtoken` (HS256 JWT), `bcryptjs`, `nodemailer` |
@@ -338,7 +338,7 @@ All routes are mounted under `/api` in `apps/backend/src/routes/index.ts`:
 | Dish-specific local photography across all 3,000 dishes | Implemented & verified |
 | Cart CRUD, budget, diet, allergen & closed-restaurant guardrails | Implemented & verified |
 | Order preview, confirmation, >₹2,000 2-step confirmation & lifecycle | Implemented & verified |
-| Streamable HTTP MCP server (10 tools) | Implemented & verified |
+| Streamable HTTP MCP server (12 tools) | Implemented & verified |
 | Google Gemini multi-turn conversational assistant | Implemented |
 | Voice input & speech playback (`EN` / `HI`) | Implemented |
 | Eval harness (`evals/src/index.ts`) | Implemented |
