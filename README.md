@@ -374,3 +374,8 @@ AI coding assistants were used during development of this hackathon project to:
 - Generate local cuisine/hero studio artwork stored under `apps/frontend/public/images/`; individual dish photos in `apps/frontend/public/images/dishes/` were sourced from Wikimedia Commons / Wikipedia and visually checked before inclusion.
 
 All AI-assisted code changes, documentation edits, and assets were reviewed, integrated, and validated against the actual workspace and build checks.
+
+## Live Demo
+
+Try Twiggy Genie here: https://twiggy-genie-9umx.vercel.app/
+
